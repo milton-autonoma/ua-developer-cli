@@ -10,13 +10,17 @@ terraform {
 }
 provider "aws" {
   region = "us-east-1"
+  default_tags {
+    tags = { Environment = "des", Context = var.context, Service = "SERVICE", ManagedBy = "terraform" }
+  }
 }
+variable "context" { type = string }
 variable "image" { type = string }
 variable "execution_role" { type = string }
 variable "subnets" { type = list(string) }
 variable "security_group" { type = string }
 locals {
-  name = "des-SERVICE"
+  name = "RESOURCE_NAME"
 }
 resource "aws_ecr_repository" "api" {
   name                 = local.name

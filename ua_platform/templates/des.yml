@@ -2,22 +2,38 @@ name: UA DES
 on:
   push:
     branches: [develop]
+  pull_request:
+    branches: [develop]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   test:
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install -r requirements.txt && python check.py
-      - run: docker build -t piloto .
-      - if: github.event_name == 'workflow_dispatch'
+      - name: Test
+        run: pip install -r requirements.txt && python check.py
+      - name: Build
+        run: docker build -t piloto .
+      - name: Smoke test
+        run: |
+          docker run -d --name sample -p 127.0.0.1:8080:8080 piloto
+          trap 'docker logs sample; docker rm -f sample' EXIT
+          curl -fsS --retry 15 --retry-all-errors --retry-delay 1 --max-time 3 -o "$RUNNER_TEMP/health.json" http://127.0.0.1:8080/health
+          jq -e '.status == "ok"' "$RUNNER_TEMP/health.json"
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.11.4
+      - name: Validate IaC
+        run: terraform -chdir=infra init -backend=false -input=false && terraform -chdir=infra validate
+      - if: github.ref == 'refs/heads/develop'
         run: docker save piloto -o piloto.tar
-      - if: github.event_name == 'workflow_dispatch'
+      - if: github.ref == 'refs/heads/develop'
         uses: actions/upload-artifact@v4
         with:
           name: image
@@ -25,9 +41,12 @@ jobs:
           retention-days: 1
   deploy:
     needs: test
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop'
+    if: github.ref == 'refs/heads/develop' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && vars.CD_DES_ENABLED == 'true'))
+    timeout-minutes: 30
     environment: DES
-    concurrency: deploy-des
+    concurrency:
+      group: deploy-des
+      cancel-in-progress: false
     permissions:
       id-token: write
       contents: read
@@ -36,10 +55,13 @@ jobs:
       TF_VAR_execution_role: ${{ vars.EXECUTION_ROLE }}
       TF_VAR_subnets: ${{ vars.SUBNETS_JSON }}
       TF_VAR_security_group: ${{ vars.SECURITY_GROUP }}
+      TF_VAR_context: CONTEXT
       BUCKET: ${{ vars.STATE_BUCKET }}
       TF_VAR_image: bootstrap
     steps:
       - uses: actions/checkout@v4
+      - name: Verify pilot deployment scope
+        run: jq -e '.environment == "des" and .source == "synthetic"' ua-service.yaml
       - uses: actions/download-artifact@v4
         with:
           name: image
@@ -65,10 +87,14 @@ jobs:
           tag="$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           docker tag piloto "$repo:$tag"
           docker push "$repo:$tag"
-          digest=$(aws ecr describe-images --repository-name des-SERVICE --image-ids imageTag="$tag" --query 'imageDetails[0].imageDigest' --output text)
+          digest=$(aws ecr describe-images --repository-name RESOURCE_NAME --image-ids imageTag="$tag" --query 'imageDetails[0].imageDigest' --output text)
           [[ "$digest" == sha256:* ]]
           export TF_VAR_image="$repo@$digest"
           tf plan -out=des.plan
+          tf show -no-color des.plan
           tf apply des.plan
-          actual=$(aws ecs describe-services --cluster ua-des-api-cluster --services des-SERVICE --query 'services[0].taskDefinition' --output text)
+          aws ecs wait services-stable --cluster ua-des-api-cluster --services RESOURCE_NAME
+          actual=$(aws ecs describe-services --cluster ua-des-api-cluster --services RESOURCE_NAME --query 'services[0].taskDefinition' --output text)
           test "$actual" = "$(tf output -raw revision)"
+          echo "### DES deployment verified" >> "$GITHUB_STEP_SUMMARY"
+          echo "Image digest: $digest" >> "$GITHUB_STEP_SUMMARY"

@@ -35,3 +35,14 @@ class TestCLI(unittest.TestCase):
         self.cli("create","students","--domain","academic","--source","rest")
         self.cli("add","ua-academic-students-api","average")
         self.cli("check","ua-academic-students-api")
+
+    def test_context(self):
+        self.assertIn(b"logistics",self.cli("contexts"))
+        self.cli("create","suppliers","--context","logistica")
+        d=self.root/"ua-logistics-suppliers-api"
+        self.assertIn("/api/v1/logistics/suppliers/{resource_id}/lookup",(d/"ua-service.yaml").read_text())
+        self.cli("check",d.name)
+        workflow=(d/".github/workflows/des.yml").read_text()
+        self.assertIn("CD_DES_ENABLED",workflow)
+        self.assertIn("ua-des-logistics-suppliers-api",workflow)
+        self.cli("create","x","--domain","unknown",ok=False)
