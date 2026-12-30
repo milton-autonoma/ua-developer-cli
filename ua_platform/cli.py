@@ -24,13 +24,13 @@ def add(root, cfg, op):
         raise SystemExit("Operación existente. Sin cambios.")
     sample={"grades":[{"course":"Matemática","grade":18},{"course":"Comunicación","grade":16}],
             "average":{"average":17},"schedule":[{"day":"lunes","hour":"09:00"}]}.get(op,{"example":op})
-    code=(T/"op.py").read_text(encoding="utf8").replace("ROUTE",route).replace("OPERATION",op.replace("-","_")).replace("SAMPLE",repr(sample))
+    code=(T/("rest.py" if cfg["source"]=="rest" else "op.py")).read_text(encoding="utf8").replace("ROUTE",route).replace("OPERATION",op.replace("-","_")).replace("SAMPLE",repr(sample))
     with target.open("x",encoding="utf8") as f:
         f.write(code)
     cfg["routes"].append(route)
     write(root/"ua-service.yaml",cfg)
 
-def create(folder,domain,name,op):
+def create(folder,domain,name,op,source="synthetic"):
     service="ua-"+valid(domain)+"-"+valid(name)+"-api"
     root=folder/service
     if root.exists():
@@ -40,10 +40,10 @@ def create(folder,domain,name,op):
         (d/".github/workflows").mkdir(parents=True)
         (d/"infra").mkdir()
         for f in ["main.py","check.py","requirements.txt","Dockerfile","infra/main.tf",".github/workflows/des.yml"]:
-            (d/f).write_text((T/Path(f).name).read_text(encoding="utf8").replace("SERVICE",service),encoding="utf8")
+            (d/f).write_text((T/("rest_check.py" if source=="rest" and f=="check.py" else Path(f).name)).read_text(encoding="utf8").replace("SERVICE",service),encoding="utf8")
         (d/".gitignore").write_text(".venv/\n__pycache__/\n.env*\n.terraform/\n*.tfstate*\n*.tfvars\n")
         (d/".dockerignore").write_text("*\n!requirements.txt\n!main.py\n!op_*.py\n")
-        add(d,dict(apiVersion="ua/v1alpha1",service=service,domain=domain,name=name,environment="des",source="synthetic",routes=[]),op)
+        add(d,dict(apiVersion="ua/v1alpha1",service=service,domain=domain,name=name,environment="des",source=source,routes=[]),op)
         d.rename(root)
     print("CREADO",root,flush=True)
     return root
@@ -66,7 +66,7 @@ def check(root,serve=False):
 
 def main():
     p=argparse.ArgumentParser(prog="ua",description=__doc__)
-    p.add_argument("--version",action="version",version="ua 0.2.0")
+    p.add_argument("--version",action="version",version="ua 0.2.1")
     sub=p.add_subparsers(dest="cmd",required=True)
     for cmd in ["create","add","check","serve","publish","demo","list"]:
         s=sub.add_parser(cmd)
@@ -74,13 +74,14 @@ def main():
             s.add_argument("name")
             s.add_argument("--domain",required=True)
             s.add_argument("--operation",default="grades")
+            s.add_argument("--source",choices=["synthetic","rest"],default="synthetic")
         elif cmd not in ["demo","list"]:
             s.add_argument("service",type=Path)
         if cmd=="add": s.add_argument("operation")
         if cmd=="publish": s.add_argument("--owner",required=True)
     a=p.parse_args()
     if a.cmd=="create":
-        create(Path.cwd(),a.domain,a.name,a.operation)
+        create(Path.cwd(),a.domain,a.name,a.operation,a.source)
     elif a.cmd=="list":
         for f in Path.cwd().glob("ua-*/ua-service.yaml"):
             cfg=json.loads(f.read_text())

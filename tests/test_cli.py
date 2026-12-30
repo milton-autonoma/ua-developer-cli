@@ -30,3 +30,8 @@ class TestCLI(unittest.TestCase):
         self.assertEqual(main.read_bytes(),source)
         self.assertIn(b"/average",self.cli("list"))
         self.cli("check",name)
+
+    def test_rest(self):
+        self.cli("create","students","--domain","academic","--source","rest")
+        self.cli("add","ua-academic-students-api","average")
+        self.cli("check","ua-academic-students-api")
