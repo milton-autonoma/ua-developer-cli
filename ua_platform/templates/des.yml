@@ -1,0 +1,74 @@
+name: UA DES
+on:
+  push:
+    branches: [develop]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt && python check.py
+      - run: docker build -t piloto .
+      - if: github.event_name == 'workflow_dispatch'
+        run: docker save piloto -o piloto.tar
+      - if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: image
+          path: piloto.tar
+          retention-days: 1
+  deploy:
+    needs: test
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop'
+    environment: DES
+    concurrency: deploy-des
+    permissions:
+      id-token: write
+      contents: read
+    runs-on: ubuntu-latest
+    env:
+      TF_VAR_execution_role: ${{ vars.EXECUTION_ROLE }}
+      TF_VAR_subnets: ${{ vars.SUBNETS_JSON }}
+      TF_VAR_security_group: ${{ vars.SECURITY_GROUP }}
+      BUCKET: ${{ vars.STATE_BUCKET }}
+      TF_VAR_image: bootstrap
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: image
+      - run: docker load -i piloto.tar
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.DES_ROLE }}
+          aws-region: us-east-1
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.11.4
+          terraform_wrapper: false
+      - uses: aws-actions/amazon-ecr-login@v2
+      - shell: bash
+        run: |
+          set -euo pipefail
+          : "${TF_VAR_execution_role:?}" "${TF_VAR_subnets:?}" "${TF_VAR_security_group:?}" "${BUCKET:?}"
+          tf() { terraform -chdir=infra "$@"; }
+          tf init -backend-config="bucket=$BUCKET" -backend-config="key=des/SERVICE/terraform.tfstate" -backend-config=region=us-east-1 -backend-config=use_lockfile=true
+          tf validate
+          tf apply -auto-approve -target=aws_ecr_repository.api
+          repo=$(tf output -raw repository)
+          tag="$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          docker tag piloto "$repo:$tag"
+          docker push "$repo:$tag"
+          digest=$(aws ecr describe-images --repository-name des-SERVICE --image-ids imageTag="$tag" --query 'imageDetails[0].imageDigest' --output text)
+          [[ "$digest" == sha256:* ]]
+          export TF_VAR_image="$repo@$digest"
+          tf plan -out=des.plan
+          tf apply des.plan
+          actual=$(aws ecs describe-services --cluster ua-des-api-cluster --services des-SERVICE --query 'services[0].taskDefinition' --output text)
+          test "$actual" = "$(tf output -raw revision)"
