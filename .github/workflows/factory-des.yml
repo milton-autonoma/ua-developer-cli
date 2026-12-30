@@ -1,0 +1,75 @@
+name: UA Factory DES
+run-name: UA Factory DES ${{ inputs.request_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      context:
+        required: true
+        type: string
+      name:
+        required: true
+        type: string
+      request_id:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  provision:
+    if: github.ref == 'refs/heads/develop' && vars.FACTORY_DES_READY == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: FACTORY_DES
+    concurrency:
+      group: factory-des-${{ inputs.context }}-${{ inputs.name }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      CONTEXT: ${{ inputs.context }}
+      SERVICE_NAME: ${{ inputs.name }}
+      REQUEST_ID: ${{ inputs.request_id }}
+      TF_VAR_service_role_path: /ua/factory/des/
+      TF_VAR_service_boundary_arn: ${{ vars.FACTORY_SERVICE_BOUNDARY_ARN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Render trusted bootstrap
+        run: |
+          set -euo pipefail
+          service=$(python -m ua_platform.factory prepare --context "$CONTEXT" --name "$SERVICE_NAME" --request-id "$REQUEST_ID" --output "$RUNNER_TEMP/bootstrap")
+          echo "FACTORY_SERVICE=$service" >> "$GITHUB_ENV"
+      - name: Verify destination repository
+        env:
+          GH_TOKEN: ${{ secrets.FACTORY_METADATA_TOKEN }}
+        run: |
+          set -euo pipefail
+          : "${GH_TOKEN:?Configure central repository metadata credential}"
+          gh repo view "milton-autonoma/$FACTORY_SERVICE" --json nameWithOwner,isPrivate |
+            jq -e --arg repo "milton-autonoma/$FACTORY_SERVICE" '.isPrivate and .nameWithOwner == $repo'
+          [[ "$TF_VAR_service_boundary_arn" == arn:aws:iam::312978400530:policy/* ]]
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.FACTORY_DES_ROLE }}
+          aws-region: us-east-1
+          allowed-account-ids: '312978400530'
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.11.4
+          terraform_wrapper: false
+      - name: Plan and apply dedicated IAM bootstrap
+        run: |
+          set -euo pipefail
+          tf() { terraform -chdir="$RUNNER_TEMP/bootstrap" "$@"; }
+          tf init -input=false
+          tf plan -input=false -out=bootstrap.plan
+          tf show -json bootstrap.plan > "$RUNNER_TEMP/bootstrap-plan.json"
+          python -m ua_platform.factory check-plan "$RUNNER_TEMP/bootstrap-plan.json"
+          tf apply -input=false bootstrap.plan
+          echo "### Roles provisioned for $FACTORY_SERVICE" >> "$GITHUB_STEP_SUMMARY"
+          tf output -raw des_role >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          tf output -raw execution_role >> "$GITHUB_STEP_SUMMARY"

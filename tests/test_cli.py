@@ -73,7 +73,7 @@ class TestCLI(unittest.TestCase):
             if args[:3]==("gh","repo","view"): return json.dumps({"nameWithOwner":"milton-autonoma/ua-logistics-orders-api","isPrivate":True})
             raise AssertionError(args)
         with patch.object(cli,"check"),patch.object(cli,"aws_preflight",return_value={}),patch.object(cli.shutil,"which",return_value="available"),patch.object(cli,"run",side_effect=fake_run),patch.object(cli,"capture",side_effect=fake_capture),patch.object(cli.subprocess,"run",return_value=SimpleNamespace(returncode=1,stdout="")),patch.object(cli,"configure_delivery",side_effect=lambda *a:events.append(("configure_delivery",))):
-            cli.publish_project(root,"milton-autonoma",True)
+            cli.publish_project(root,"milton-autonoma",True,local_bootstrap=True)
         create_index=next(i for i,x in enumerate(events) if x[:3]==("gh","repo","create"))
         config_index=events.index(("configure_delivery",))
         push_index=next(i for i,x in enumerate(events) if x[:2]==("git","push"))
@@ -109,7 +109,7 @@ class TestCLI(unittest.TestCase):
     def test_preflight_before_creation(self):
         from unittest.mock import patch
         from ua_platform import cli
-        with patch("sys.argv",["ua","create","orders","--context","logistics","--deploy"]),patch.object(cli,"aws_preflight",side_effect=SystemExit("AWS inválido")),patch.object(cli,"create") as create:
+        with patch("sys.argv",["ua","create","orders","--context","logistics","--deploy","--local-bootstrap"]),patch.object(cli,"aws_preflight",side_effect=SystemExit("AWS inválido")),patch.object(cli,"create") as create:
             with self.assertRaisesRegex(SystemExit,"AWS inválido"):
                 cli.main()
             create.assert_not_called()
@@ -134,3 +134,45 @@ class TestCLI(unittest.TestCase):
         self.assertNotIn(("gh","repo","create",repo,"--private"),events)
         self.assertIn(("git","push","-u","origin","develop"),events)
         self.assertLess(events.index(("configure_delivery",)),events.index(("git","push","-u","origin","develop")))
+
+    def test_remote_preflight_before_creation(self):
+        from unittest.mock import patch
+        from ua_platform import cli
+        with patch("sys.argv",["ua","create","orders","--context","logistics","--deploy"]),patch.object(cli,"factory_preflight",side_effect=SystemExit("Factory no disponible")),patch.object(cli,"aws_preflight") as aws,patch.object(cli,"create") as create:
+            with self.assertRaisesRegex(SystemExit,"Factory no disponible"):
+                cli.main()
+            aws.assert_not_called()
+            create.assert_not_called()
+
+    def test_trusted_factory_render(self):
+        from ua_platform.factory import prepare,check_plan
+        import json
+        p=self.root/"bootstrap"
+        self.assertEqual(prepare("logistics","orders","a"*32,p),"ua-logistics-orders-api")
+        tf=(p/"main.tf").read_text()
+        self.assertIn("permissions_boundary = var.service_boundary_arn",tf)
+        self.assertIn("ua-des-logistics-orders-api-execution",tf)
+        self.assertIn('repo = "milton-autonoma/ua-logistics-orders-api"',tf)
+        with self.assertRaises(SystemExit):
+            prepare("bad","orders","a"*32,self.root/"bad")
+        plan=self.root/"plan.json"
+        plan.write_text(json.dumps({"resource_changes":[{"address":"aws_iam_role.github","change":{"actions":["delete","create"]}}]}))
+        with self.assertRaises(SystemExit): check_plan(plan)
+
+    def test_remote_factory_success_and_skip(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from ua_platform import cli
+        import json
+        cfg={"domain":"logistics","name":"orders","service":"ua-logistics-orders-api"}
+        repo="milton-autonoma/"+cfg["service"]
+        request="a"*32
+        for conclusion in ("success","skipped"):
+            responses=[json.dumps([{"displayTitle":"UA Factory DES "+request,"databaseId":123}]),json.dumps({"jobs":[{"name":"provision","conclusion":conclusion}]})]
+            with patch.object(cli.uuid,"uuid4",return_value=SimpleNamespace(hex=request)),patch.object(cli,"run"),patch.object(cli,"capture",side_effect=responses),patch.object(cli,"set_delivery_variables") as variables:
+                if conclusion=="success":
+                    cli.configure_factory(cfg,repo)
+                    variables.assert_called_once_with(repo,"arn:aws:iam::312978400530:role/ua/factory/des/ua-des-logistics-orders-api-github-delivery","arn:aws:iam::312978400530:role/ua/factory/des/ua-des-logistics-orders-api-execution")
+                else:
+                    with self.assertRaises(SystemExit): cli.configure_factory(cfg,repo)
+                    variables.assert_not_called()

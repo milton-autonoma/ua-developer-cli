@@ -1,5 +1,5 @@
 """UA Developer Platform - CLI piloto DES."""
-import argparse, json, os, re, shutil, subprocess, sys, tempfile, webbrowser, threading, time
+import argparse, json, os, re, shutil, subprocess, sys, tempfile, webbrowser, threading, time, uuid
 from pathlib import Path
 
 T = Path(__file__).resolve().parent / "templates"
@@ -142,6 +142,49 @@ def aws_preflight(profile=None):
     print("AWS DES: autenticación validada.")
     return env
 
+FACTORY_REPO="milton-autonoma/ua-developer-cli"
+FACTORY_WORKFLOW="factory-des.yml"
+
+def factory_preflight():
+    ensure_tools(False)
+    try:
+        ready=capture("gh","variable","get","FACTORY_DES_READY","--repo",FACTORY_REPO,"--json","value","--jq",".value")
+        if ready!="true": raise ValueError()
+        capture("gh","workflow","view",FACTORY_WORKFLOW,"--repo",FACTORY_REPO)
+    except (subprocess.CalledProcessError,ValueError):
+        raise SystemExit("Factory DES aún no está habilitada. No se creará ningún repositorio. Solicite su activación al administrador.")
+    print("Factory DES: disponible desde GitHub (sin credenciales AWS locales).")
+
+def set_delivery_variables(repo, role, execution):
+    values={"DES_ROLE":role,"EXECUTION_ROLE":execution,
+            "SUBNETS_JSON":json.dumps(["subnet-07a1505506dd4134c","subnet-0806ac943efe894d5"]),
+            "SECURITY_GROUP":"sg-09caa3ebd290caf3e","STATE_BUCKET":"ua-api-iac-tfstate-312978400530-us-east-1"}
+    for key,value in values.items():
+        subprocess.run(["gh","variable","set",key,"--repo",repo],input=value,text=True,check=True)
+    subprocess.run(["gh","variable","set","CD_DES_ENABLED","--repo",repo,"--body","true"],check=True)
+
+def configure_factory(cfg,repo):
+    request_id=uuid.uuid4().hex
+    run("gh","workflow","run",FACTORY_WORKFLOW,"--repo",FACTORY_REPO,"--ref","develop",
+        "-f",f"context={cfg['domain']}","-f",f"name={cfg['name']}","-f",f"request_id={request_id}")
+    print("Solicitud Factory:",request_id,flush=True)
+    run_id=None
+    for _ in range(30):
+        rows=json.loads(capture("gh","run","list","--repo",FACTORY_REPO,"--workflow",FACTORY_WORKFLOW,"--branch","develop","--event","workflow_dispatch","--limit","50","--json","displayTitle,databaseId"))
+        found=[row["databaseId"] for row in rows if row["displayTitle"]=="UA Factory DES "+request_id]
+        if len(found)==1:
+            run_id=str(found[0]); break
+        time.sleep(3)
+    if not run_id: raise SystemExit("Solicitud enviada. Identificador: "+request_id+". Revise Actions antes de reintentar.")
+    print("Factory pipeline:",f"https://github.com/{FACTORY_REPO}/actions/runs/{run_id}",flush=True)
+    run("gh","run","watch",run_id,"--repo",FACTORY_REPO,"--exit-status")
+    jobs=json.loads(capture("gh","run","view",run_id,"--repo",FACTORY_REPO,"--json","jobs"))["jobs"]
+    if not any(j["name"]=="provision" and j["conclusion"]=="success" for j in jobs):
+        raise SystemExit("Factory no aprovisionó los roles. CD sigue deshabilitado.")
+    prefix="ua-des-"+cfg["service"].removeprefix("ua-")
+    arn="arn:aws:iam::312978400530:role/ua/factory/des/"+prefix
+    set_delivery_variables(repo,arn+"-github-delivery",arn+"-execution")
+
 def configure_delivery(root, cfg, repo, env):
     tf=["terraform","-chdir="+str(root/"bootstrap")]
     def terraform(*args):
@@ -158,21 +201,19 @@ def configure_delivery(root, cfg, repo, env):
         if change["address"] not in allowed or actions != ["create"]:
             raise SystemExit("Bootstrap contiene cambios fuera del alcance de creación. Revise el plan.")
     terraform("apply","-input=false","bootstrap.plan")
-    values={"DES_ROLE":output("output","-raw","des_role"),"EXECUTION_ROLE":output("output","-raw","execution_role"),
-            "SUBNETS_JSON":json.dumps(["subnet-07a1505506dd4134c","subnet-0806ac943efe894d5"]),
-            "SECURITY_GROUP":"sg-09caa3ebd290caf3e","STATE_BUCKET":"ua-api-iac-tfstate-312978400530-us-east-1"}
-    for key,value in values.items():
-        subprocess.run(["gh","variable","set",key,"--repo",repo],input=value,text=True,check=True)
-    subprocess.run(["gh","variable","set","CD_DES_ENABLED","--repo",repo,"--body","true"],check=True)
+    set_delivery_variables(repo,output("output","-raw","des_role"),output("output","-raw","execution_role"))
 
-def publish_project(root, owner, delivery=False, profile=None, aws_env=None):
+def publish_project(root, owner, delivery=False, profile=None, aws_env=None, local_bootstrap=False, factory_checked=False):
     root=root.resolve()
     cfg=json.loads((root/"ua-service.yaml").read_text())
     repo=valid(owner)+"/"+cfg["service"]
     if delivery and (owner!="milton-autonoma" or cfg.get("source")!="synthetic" or not (root/"bootstrap/main.tf").is_file()):
         raise SystemExit("Entrega automática limitada a proyectos sintéticos nuevos de milton-autonoma.")
-    ensure_tools(delivery)
-    if delivery and aws_env is None: aws_env=aws_preflight(profile)
+    local_bootstrap=local_bootstrap or profile is not None
+    ensure_tools(delivery and local_bootstrap)
+    if delivery:
+        if local_bootstrap and aws_env is None: aws_env=aws_preflight(profile)
+        if not local_bootstrap and not factory_checked: factory_preflight()
     check(root)
     run("gh","auth","status")
     if not (root/".git").exists():
@@ -199,13 +240,14 @@ def publish_project(root, owner, delivery=False, profile=None, aws_env=None):
     elif capture("git","remote","get-url","origin")!=url:
         raise SystemExit("Origen inesperado.")
     if delivery:
-        configure_delivery(root,cfg,repo,aws_env)
+        if local_bootstrap: configure_delivery(root,cfg,repo,aws_env)
+        else: configure_factory(cfg,repo)
     run("git","push","-u","origin","develop")
     print("Pipeline:", "https://github.com/"+repo+"/actions")
 
 def _main():
     p=argparse.ArgumentParser(prog="ua",description=__doc__)
-    p.add_argument("--version",action="version",version="ua 0.2.4")
+    p.add_argument("--version",action="version",version="ua 0.3.0")
     sub=p.add_subparsers(dest="cmd",required=True)
     for cmd in ["create","add","check","serve","publish","demo","list","contexts","deploy"]:
         s=sub.add_parser(cmd)
@@ -215,7 +257,8 @@ def _main():
             s.add_argument("--operation")
             s.add_argument("--source",choices=["synthetic","rest"],default="synthetic")
             s.add_argument("--owner",default="milton-autonoma")
-            s.add_argument("--profile",help="Perfil AWS para el bootstrap DES")
+            s.add_argument("--profile",help="Perfil AWS del administrador (activa bootstrap local de compatibilidad)")
+            s.add_argument("--local-bootstrap",action="store_true",help="Solo administrador: bootstrap local en vez de Factory")
             s.add_argument("--publish",action="store_true")
             s.add_argument("--deploy",action="store_true",help="Aprovisionar roles y habilitar CD DES; genera costos ECS")
         elif cmd not in ["demo","list","contexts"]:
@@ -224,7 +267,8 @@ def _main():
         if cmd=="publish":
             s.add_argument("--owner",required=True)
             s.add_argument("--deploy",action="store_true")
-            s.add_argument("--profile",help="Perfil AWS para el bootstrap DES")
+            s.add_argument("--profile",help="Perfil AWS del administrador (activa bootstrap local de compatibilidad)")
+            s.add_argument("--local-bootstrap",action="store_true",help="Solo administrador: bootstrap local en vez de Factory")
         if cmd=="deploy":
             s.add_argument("--owner",default="milton-autonoma")
             s.add_argument("--env",choices=["des"],default="des")
@@ -232,9 +276,11 @@ def _main():
     if a.cmd=="create":
         if a.deploy and (a.owner!="milton-autonoma" or a.source!="synthetic"):
             p.error("--deploy solo permite servicios sintéticos en milton-autonoma")
-        aws_env=aws_preflight(a.profile) if a.deploy else None
+        local_bootstrap=a.local_bootstrap or a.profile is not None
+        aws_env=aws_preflight(a.profile) if a.deploy and local_bootstrap else None
+        if a.deploy and not local_bootstrap: factory_preflight()
         d=create(Path.cwd(),a.domain,a.name,a.operation,a.source)
-        if a.publish or a.deploy: publish_project(d,a.owner,a.deploy,a.profile,aws_env)
+        if a.publish or a.deploy: publish_project(d,a.owner,a.deploy,a.profile,aws_env,local_bootstrap,factory_checked=a.deploy and not local_bootstrap)
     elif a.cmd=="contexts": show_contexts()
     elif a.cmd=="list":
         for f in Path.cwd().glob("ua-*/ua-service.yaml"):
@@ -261,7 +307,7 @@ def _main():
             run("gh","workflow","run","des.yml","--repo",repo,"--ref","develop")
             print("Entrega solicitada:", "https://github.com/"+repo+"/actions")
         elif a.cmd=="publish":
-            publish_project(d,a.owner,a.deploy,a.profile)
+            publish_project(d,a.owner,a.deploy,a.profile,local_bootstrap=a.local_bootstrap)
         else: check(d,a.cmd=="serve")
 
 def main():
@@ -269,7 +315,7 @@ def main():
         _main()
     except subprocess.CalledProcessError as exc:
         program=Path(str(exc.cmd[0])).name if isinstance(exc.cmd,(list,tuple)) and exc.cmd else "comando"
-        raise SystemExit(f"Falló {program} (código {exc.returncode}). Si el repositorio ya fue creado por UA, reanude con ua publish <servicio> --owner milton-autonoma --deploy --profile <perfil>.")
+        raise SystemExit(f"Falló {program} (código {exc.returncode}). Si el repositorio ya fue creado por UA, reanude con ua publish <servicio> --owner milton-autonoma --deploy (o --local-bootstrap --profile <perfil> para administrador).")
     except KeyboardInterrupt:
         raise SystemExit(130)
 

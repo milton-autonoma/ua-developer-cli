@@ -18,8 +18,16 @@ provider "aws" {
   region = "us-east-1"
   allowed_account_ids = ["312978400530"]
   default_tags {
-    tags = { Environment = "des", Context = "CONTEXT", Service = "SERVICE", ManagedBy = "terraform" }
+    tags = { Environment = "des", Context = "CONTEXT", Service = "SERVICE", ResourceName = "RESOURCE_NAME", ManagedBy = "terraform" }
   }
+}
+variable "service_boundary_arn" {
+  type = string
+  default = null
+}
+variable "service_role_path" {
+  type = string
+  default = "/"
 }
 locals {
   account = "312978400530"
@@ -39,6 +47,8 @@ data "aws_iam_openid_connect_provider" "github" {
 }
 resource "aws_iam_role" "execution" {
   name = "ROLE_PREFIX-execution"
+  permissions_boundary = var.service_boundary_arn
+  path = var.service_role_path
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{ Effect = "Allow", Principal = { Service = "ecs-tasks.amazonaws.com" }, Action = "sts:AssumeRole", Condition = { StringEquals = { "aws:SourceAccount" = local.account }, ArnLike = { "aws:SourceArn" = "${local.ecs}:*" } } }]
@@ -58,6 +68,8 @@ resource "aws_iam_role_policy" "execution" {
 }
 resource "aws_iam_role" "github" {
   name = "ROLE_PREFIX-github-delivery"
+  permissions_boundary = var.service_boundary_arn
+  path = var.service_role_path
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{

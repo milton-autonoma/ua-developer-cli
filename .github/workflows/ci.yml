@@ -49,6 +49,11 @@ jobs:
         run: |
           terraform init -backend=false -input=false
           terraform validate
+      - name: Validate central factory bootstrap
+        working-directory: factory-bootstrap
+        run: |
+          terraform init -backend=false -input=false
+          terraform validate
       - uses: actions/upload-artifact@v4
         with:
           name: ua-cli-wheel
