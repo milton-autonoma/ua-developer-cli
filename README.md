@@ -37,15 +37,16 @@ Antes de crear el proyecto o el repositorio con --deploy, el CLI valida herramie
 El bootstrap usa el subject inmutable de GitHub (IDs del propietario y repositorio, ambiente DES) obtenido de la API después de crear el repositorio privado. No se usan comodines ni credenciales AWS en el equipo del desarrollador en modo Factory. Los roles antiguos se deben corregir mediante un plan IAM revisado, sin recrearlos.
 
 
-### Retiro de servicios (0.3.2)
+### Retiro de servicios (0.3.3)
 
-Operación exclusiva de un administrador de DES con acceso a GitHub, al state S3 y a AWS.
+El modo normal es remoto y solicita el retiro a la Factory protegida en GitHub Actions. No requiere AWS CLI, Terraform ni perfiles AWS locales.
 No se retiran DEV/PRD, fuentes REST/servicios reales ni recursos compartidos.
 El servicio debe tener contrato local y remoto, repo privado activo y exclusivamente el workflow DES del arquetipo.
 
 ```powershell
-ua delete ua-logistics-invoices-api --profile default
-ua delete ua-logistics-invoices-api --profile default --apply --confirm ua-logistics-invoices-api
+ua doctor
+ua delete ua-logistics-invoices-api
+ua delete ua-logistics-invoices-api --apply --confirm ua-logistics-invoices-api
 ```
 
 La primera ejecución solo muestra y valida los planes de retiro. La segunda vuelve a planificar,
@@ -60,5 +61,14 @@ Conserva las revisiones inactivas de ECS según el ciclo de vida de AWS; no son 
 Si hay recursos sin state, contratos remotos ausentes, otro pipeline, errores de permisos
 o ejecuciones pendientes, el retiro se detiene: no debe eliminarse por prefijo ni forzar el state.
 Si se interrumpe después de desactivar CD, no se reactiva automáticamente. No ejecutar
-publish/deploy ni solicitudes Factory concurrentes durante el retiro. La Factory remota todavía
-no implementa retiro; esta versión requiere un administrador y su perfil local.
+publish/deploy ni solicitudes Factory concurrentes durante el retiro. La modalidad excepcional del administrador local sigue disponible con --profile default.
+La Factory de retiro debe habilitarse una sola vez; no se activa al instalar el CLI.
+
+
+### Estación del desarrollador sin nube
+
+Instalar Python 3.12, Git y GitHub CLI, autenticar con la identidad GitHub institucional,
+instalar el CLI y ejecutar `ua doctor`. No instalar AWS CLI ni Terraform. La Factory central
+debe ser privada, estar protegida y tener habilitados los workflows en la rama por defecto;
+`ua doctor` comprueba disponibilidad antes de crear o retirar. Un administrador habilita los
+roles y los entornos de Factory una sola vez. El runner usa OIDC, no access keys persistentes.

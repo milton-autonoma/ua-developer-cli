@@ -16,7 +16,7 @@ permissions:
   contents: read
 jobs:
   provision:
-    if: github.ref == 'refs/heads/develop' && vars.FACTORY_DES_READY == 'true'
+    if: github.ref == 'refs/heads/develop' && github.event.repository.private && vars.FACTORY_DES_READY == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: FACTORY_DES
@@ -74,3 +74,4 @@ jobs:
           tf output -raw des_role >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           tf output -raw execution_role >> "$GITHUB_STEP_SUMMARY"
+

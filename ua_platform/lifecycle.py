@@ -5,6 +5,8 @@ import os
 import re
 import subprocess
 import tempfile
+import time
+import uuid
 from pathlib import Path
 from . import cli
 
@@ -233,7 +235,28 @@ class Retirement:
         print("Retiro DES verificado. Repositorio "+("eliminado" if delete_repo else "archivado")+".",flush=True)
 
 
-def delete_service(root: Path, profile, apply=False, confirm=None, delete_repo=False):
+def request_retirement(cfg, apply, delete_repo):
+    service,_ = service_identity(cfg)
+    workflow="factory-retire-des.yml"
+    cli.factory_ready(workflow,"FACTORY_RETIRE_DES_READY")
+    request_id=uuid.uuid4().hex
+    cli.run("gh","workflow","run",workflow,"--repo",cli.FACTORY_REPO,"--ref","develop",
+            "-f","context="+cfg["domain"],"-f","name="+cfg["name"],
+            "-f","request_id="+request_id,"-f","apply="+str(apply).lower(),
+            "-f","delete_repo="+str(delete_repo).lower())
+    print("Solicitud de retiro:",request_id,flush=True)
+    for _ in range(30):
+        rows=json.loads(cli.capture("gh","run","list","--repo",cli.FACTORY_REPO,"--workflow",workflow,
+                      "--branch","develop","--event","workflow_dispatch","--limit","50","--json","displayTitle,databaseId"))
+        found=[str(r["databaseId"]) for r in rows if r["displayTitle"]=="UA Factory Retire DES "+request_id]
+        if len(found)==1:
+            print("Pipeline: https://github.com/"+cli.FACTORY_REPO+"/actions/runs/"+found[0],flush=True)
+            print("El retiro requiere autorización de la plataforma. Consulte Actions para ver el resultado.")
+            return
+        time.sleep(2)
+    print("Solicitud enviada. Consulte Actions con el identificador antes de reintentar.")
+
+def delete_service(root: Path, profile=None, apply=False, confirm=None, delete_repo=False):
     cfg = json.loads((root/"ua-service.yaml").read_text(encoding="utf8"))
     service,_ = service_identity(cfg)
     if delete_repo and not apply:
@@ -241,9 +264,35 @@ def delete_service(root: Path, profile, apply=False, confirm=None, delete_repo=F
     if apply and confirm != service:
         fail("Confirme el nombre exacto con --confirm "+service)
     if not profile:
-        fail("Se requiere --profile del administrador AWS DES.")
+        return request_retirement(cfg,apply,delete_repo)
     with tempfile.TemporaryDirectory(prefix="ua-retire-") as temp:
         try:
             Retirement(cfg,profile,Path(temp)).retire(apply,delete_repo)
         except subprocess.CalledProcessError:
             fail("Retiro interrumpido. No recrear el servicio. Revise la etapa y reintente el mismo comando.")
+
+def remote_retire(context,name,apply=False,delete_repo=False):
+    """Entry point for the protected central runner, using its temporary OIDC identity."""
+    if context not in cli.CONTEXTS:
+        fail("Contexto inválido.")
+    service=f"ua-{context}-{cli.valid(name)}-api"
+    cfg={"domain":context,"name":name,"service":service,"environment":"des","source":"synthetic"}
+    repo=OWNER+"/"+service
+    prefix=f"arn:aws:iam::{ACCOUNT}:role/ua/factory/des/ua-des-{context}-{name}-api"
+    for key,suffix in (("DES_ROLE","-github-delivery"),("EXECUTION_ROLE","-execution")):
+        actual=cli.capture("gh","variable","get",key,"--repo",repo,"--json","value","--jq",".value")
+        if actual!=prefix+suffix:
+            fail("Retiro remoto limitado a servicios aprovisionados por la Factory.")
+    with tempfile.TemporaryDirectory(prefix="ua-retire-remote-") as temp:
+        Retirement(cfg,None,Path(temp)).retire(apply,delete_repo)
+
+if __name__=="__main__":
+    import argparse
+    p=argparse.ArgumentParser()
+    p.add_argument("--context",required=True)
+    p.add_argument("--name",required=True)
+    p.add_argument("--apply",action="store_true")
+    p.add_argument("--delete-repo",action="store_true")
+    args=p.parse_args()
+    if args.delete_repo and not args.apply: fail("delete-repo requiere apply.")
+    remote_retire(args.context,args.name,args.apply,args.delete_repo)

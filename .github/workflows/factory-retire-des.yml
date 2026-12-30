@@ -1,0 +1,68 @@
+name: UA Factory Retire DES
+run-name: UA Factory Retire DES ${{ inputs.request_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      context:
+        required: true
+        type: string
+      name:
+        required: true
+        type: string
+      request_id:
+        required: true
+        type: string
+      apply:
+        required: true
+        type: boolean
+        default: false
+      delete_repo:
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  retire:
+    if: github.ref == 'refs/heads/develop' && github.event.repository.private && vars.FACTORY_RETIRE_DES_READY == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: FACTORY_RETIRE_DES
+    concurrency:
+      group: factory-des-${{ inputs.context }}-${{ inputs.name }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      CONTEXT: ${{ inputs.context }}
+      SERVICE_NAME: ${{ inputs.name }}
+      REQUEST_ID: ${{ inputs.request_id }}
+      APPLY: ${{ inputs.apply }}
+      DELETE_REPO: ${{ inputs.delete_repo }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Authenticate central retirement role
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.FACTORY_RETIRE_DES_ROLE }}
+          aws-region: us-east-1
+          allowed-account-ids: '312978400530'
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.11.4
+          terraform_wrapper: false
+      - name: Retire DES service
+        env:
+          GH_TOKEN: ${{ secrets.FACTORY_RETIRE_TOKEN }}
+        run: |
+          set -euo pipefail
+          : "${GH_TOKEN:?Configure central GitHub credential}"
+          [[ "$REQUEST_ID" =~ ^[0-9a-f]{32}$ ]]
+          args=(--context "$CONTEXT" --name "$SERVICE_NAME")
+          if [[ "$APPLY" == true ]]; then args+=(--apply); fi
+          if [[ "$DELETE_REPO" == true ]]; then args+=(--delete-repo); fi
+          python -m ua_platform.lifecycle "${args[@]}"

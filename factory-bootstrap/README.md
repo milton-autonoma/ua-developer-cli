@@ -7,3 +7,11 @@ Activation prerequisites:
 2. Configure environment FACTORY_DES with FACTORY_DES_ROLE and FACTORY_SERVICE_BOUNDARY_ARN outputs. Add FACTORY_METADATA_TOKEN as a central secret with private-repo metadata read access only (or adapt to institutional GitHub App); never distribute it to developers. Developers must have permission to dispatch Actions and create private institutional repos/set their variables. A future portal/API will mediate those GitHub operations.
 3. Run the administrator-reviewed bootstrap and test the factory with a synthetic new service. Set repository variable FACTORY_DES_READY=true only after prerequisites are configured. The CLI checks readiness before generating or creating any repo. No role or policy has been applied by this change.
 4. Existing local-bootstrap roles are outside the reserved path. Do not migrate them automatically. Use the admin fallback for an already-started local bootstrap.
+
+## Remote retirement (0.3.3)
+The central Factory must be private. The retirement role (retirement.tf) is opt-in: enable_retirement_role=false by default. Obtain cloud-security review before planning/applying with enable_retirement_role=true. The proposed IAM policy requires AWS integration certification; no live deletion has been tested.
+
+Protect FACTORY_RETIRE_DES with required reviewers (prevent self-review), develop-only deployment branches, and a restricted central GitHub App/token allowed to read/manage generated repositories and their Actions/variables and archive; grant delete permission only if permanent deletion is approved. Configure FACTORY_RETIRE_DES_ROLE from Terraform and FACTORY_RETIRE_TOKEN as an environment secret. Make factory-retire-des.yml available on the default branch after review. Set FACTORY_RETIRE_DES_READY=true only after these controls and the role are verified. If required reviewers cannot be enforced on the GitHub plan, do not enable remote retirement. Never grant retirement permissions to the provisioning role or developer workstations. Existing locally bootstrapped roles are excluded.
+
+The private-repository and protected-branch requirements also apply to FACTORY_DES. Developers use only Git, Python, gh; only the central runner uses AWS and Terraform.
+

@@ -145,15 +145,29 @@ def aws_preflight(profile=None):
 FACTORY_REPO="milton-autonoma/ua-developer-cli"
 FACTORY_WORKFLOW="factory-des.yml"
 
-def factory_preflight():
+def factory_ready(workflow=FACTORY_WORKFLOW, variable="FACTORY_DES_READY"):
     ensure_tools(False)
     try:
-        ready=capture("gh","variable","get","FACTORY_DES_READY","--repo",FACTORY_REPO,"--json","value","--jq",".value")
+        info=json.loads(capture("gh","api","repos/"+FACTORY_REPO))
+        if info.get("private") is not True:
+            raise SystemExit("La Factory central debe estar en un repositorio privado. Solicite su activación al administrador.")
+        ready=capture("gh","variable","get",variable,"--repo",FACTORY_REPO,"--json","value","--jq",".value")
         if ready!="true": raise ValueError()
-        capture("gh","workflow","view",FACTORY_WORKFLOW,"--repo",FACTORY_REPO)
-    except (subprocess.CalledProcessError,ValueError):
-        raise SystemExit("Factory DES aún no está habilitada. No se creará ningún repositorio. Solicite su activación al administrador.")
-    print("Factory DES: disponible desde GitHub (sin credenciales AWS locales).")
+        capture("gh","api",f"repos/{FACTORY_REPO}/contents/.github/workflows/{workflow}?ref={info['default_branch']}")
+        capture("gh","workflow","view",workflow,"--repo",FACTORY_REPO)
+    except (subprocess.CalledProcessError,ValueError,KeyError):
+        raise SystemExit("Factory DES aún no está habilitada. No se crearán ni eliminarán recursos. Solicite su activación al administrador.")
+    print("Factory DES disponible: "+workflow+" (sin credenciales AWS locales).")
+
+def factory_preflight():
+    factory_ready()
+
+def doctor():
+    ensure_tools(False)
+    run("gh","auth","status")
+    print("Python, Git y GitHub CLI: OK. AWS CLI y Terraform no son necesarios en modo remoto.",flush=True)
+    factory_ready()
+    factory_ready("factory-retire-des.yml","FACTORY_RETIRE_DES_READY")
 
 def set_delivery_variables(repo, role, execution):
     values={"DES_ROLE":role,"EXECUTION_ROLE":execution,
@@ -260,9 +274,9 @@ def publish_project(root, owner, delivery=False, profile=None, aws_env=None, loc
 
 def _main():
     p=argparse.ArgumentParser(prog="ua",description=__doc__)
-    p.add_argument("--version",action="version",version="ua 0.3.2")
+    p.add_argument("--version",action="version",version="ua 0.3.3")
     sub=p.add_subparsers(dest="cmd",required=True)
-    for cmd in ["create","add","check","serve","publish","demo","list","contexts","deploy","delete"]:
+    for cmd in ["create","add","check","serve","publish","demo","list","contexts","deploy","delete","doctor"]:
         s=sub.add_parser(cmd)
         if cmd=="create":
             s.add_argument("name")
@@ -274,7 +288,7 @@ def _main():
             s.add_argument("--local-bootstrap",action="store_true",help="Solo administrador: bootstrap local en vez de Factory")
             s.add_argument("--publish",action="store_true")
             s.add_argument("--deploy",action="store_true",help="Aprovisionar roles y habilitar CD DES; genera costos ECS")
-        elif cmd not in ["demo","list","contexts"]:
+        elif cmd not in ["demo","list","contexts","doctor"]:
             s.add_argument("service",type=Path)
         if cmd=="add": s.add_argument("operation")
         if cmd=="publish":
@@ -283,7 +297,7 @@ def _main():
             s.add_argument("--profile",help="Perfil AWS del administrador (activa bootstrap local de compatibilidad)")
             s.add_argument("--local-bootstrap",action="store_true",help="Solo administrador: bootstrap local en vez de Factory")
         if cmd=="delete":
-            s.add_argument("--profile",required=True,help="Perfil AWS autorizado para retirar el servicio DES")
+            s.add_argument("--profile",help="Solo administrador: retiro local excepcional; por defecto usa la Factory")
             s.add_argument("--apply",action="store_true",help="Ejecutar el retiro del servicio")
             s.add_argument("--confirm",help="Nombre exacto del servicio")
             s.add_argument("--delete-repo",action="store_true",help="Eliminar el repositorio después del retiro; por defecto se archiva")
@@ -299,6 +313,7 @@ def _main():
         if a.deploy and not local_bootstrap: factory_preflight()
         d=create(Path.cwd(),a.domain,a.name,a.operation,a.source)
         if a.publish or a.deploy: publish_project(d,a.owner,a.deploy,a.profile,aws_env,local_bootstrap,factory_checked=a.deploy and not local_bootstrap)
+    elif a.cmd=="doctor": doctor()
     elif a.cmd=="delete":
         from .lifecycle import delete_service
         delete_service(a.service.resolve(),a.profile,a.apply,a.confirm,a.delete_repo)

@@ -65,3 +65,23 @@ class TestLifecycle(unittest.TestCase):
         r.repo="owner/test"
         with patch("ua_platform.lifecycle.cli.run"),patch.object(r,"gh_json",side_effect=[{"state":"disabled_manually"},{"total_count":1}]):
             with self.assertRaises(SystemExit): r.pause_delivery()
+
+    def test_remote_delete_without_aws(self):
+        with TemporaryDirectory() as temp:
+            path=Path(temp)
+            (path/"ua-service.yaml").write_text(json.dumps(CFG))
+            with patch("ua_platform.lifecycle.request_retirement") as request,patch("ua_platform.lifecycle.Retirement") as retirement:
+                delete_service(path,None,True,CFG["service"])
+                request.assert_called_once_with(CFG,True,False)
+                retirement.assert_not_called()
+
+    def test_factory_preflight_needs_only_git_and_gh(self):
+        from ua_platform import cli
+        with patch.object(cli.shutil,"which",side_effect=lambda tool: "/bin/"+tool if tool in ("git","gh") else None),patch.object(cli,"capture",side_effect=[json.dumps({"private":True,"default_branch":"main"}),"true","workflow","workflow"]),patch.object(cli,"aws_preflight") as aws:
+            cli.factory_preflight()
+            aws.assert_not_called()
+
+    def test_public_factory_blocked(self):
+        from ua_platform import cli
+        with patch.object(cli,"ensure_tools"),patch.object(cli,"capture",return_value=json.dumps({"private":False,"default_branch":"main"})):
+            with self.assertRaisesRegex(SystemExit,"privado"): cli.factory_preflight()
