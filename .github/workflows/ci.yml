@@ -33,7 +33,8 @@ jobs:
           docker build -t ua-test .
           docker run -d --name sample -p 127.0.0.1:8080:8080 ua-test
           trap 'docker logs sample; docker rm -f sample' EXIT
-          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:8080/health | jq -e '.status == "ok"'
+          curl -fsS --retry 15 --retry-all-errors --retry-delay 1 --max-time 3 -o "$RUNNER_TEMP/health.json" http://127.0.0.1:8080/health
+          jq -e '.status == "ok"' "$RUNNER_TEMP/health.json"
           curl -fsS http://127.0.0.1:8080/api/v1/academic/students/demo-001/average | jq -e '.synthetic and .data.average == 17'
       - uses: hashicorp/setup-terraform@v3
         with:
