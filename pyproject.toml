@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ua-platform-cli"
-version = "0.3.1"
+version = "0.3.2"
 requires-python = ">=3.10"
 
 [project.scripts]
@@ -15,3 +15,4 @@ include = ["ua_platform", "ua_platform.*"]
 
 [tool.setuptools.package-data]
 ua_platform = ["templates/*"]
+

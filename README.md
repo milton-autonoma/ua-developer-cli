@@ -35,3 +35,30 @@ Antes de crear el proyecto o el repositorio con --deploy, el CLI valida herramie
 
 ### OIDC de repositorios nuevos
 El bootstrap usa el subject inmutable de GitHub (IDs del propietario y repositorio, ambiente DES) obtenido de la API después de crear el repositorio privado. No se usan comodines ni credenciales AWS en el equipo del desarrollador en modo Factory. Los roles antiguos se deben corregir mediante un plan IAM revisado, sin recrearlos.
+
+
+### Retiro de servicios (0.3.2)
+
+Operación exclusiva de un administrador de DES con acceso a GitHub, al state S3 y a AWS.
+No se retiran DEV/PRD, fuentes REST/servicios reales ni recursos compartidos.
+El servicio debe tener contrato local y remoto, repo privado activo y exclusivamente el workflow DES del arquetipo.
+
+```powershell
+ua delete ua-logistics-invoices-api --profile default
+ua delete ua-logistics-invoices-api --profile default --apply --confirm ua-logistics-invoices-api
+```
+
+La primera ejecución solo muestra y valida los planes de retiro. La segunda vuelve a planificar,
+deshabilita CD antes de destruir y bloquea si hay ejecuciones pendientes. Detiene el servicio ECS,
+retira las revisiones activas de su familia de tasks, vacía exclusivamente su ECR, destruye los
+recursos y roles de sus dos states Terraform y comprueba el inventario AWS.
+Conserva los states S3, el clúster, la VPC, las subredes, el security group, el proveedor OIDC,
+la Factory y sus permisos. Por defecto archiva el repo para preservar historial y auditoría.
+Solo con `--delete-repo` adicional lo elimina permanentemente (requiere permisos GitHub de borrado).
+Conserva las revisiones inactivas de ECS según el ciclo de vida de AWS; no son workloads ejecutándose.
+
+Si hay recursos sin state, contratos remotos ausentes, otro pipeline, errores de permisos
+o ejecuciones pendientes, el retiro se detiene: no debe eliminarse por prefijo ni forzar el state.
+Si se interrumpe después de desactivar CD, no se reactiva automáticamente. No ejecutar
+publish/deploy ni solicitudes Factory concurrentes durante el retiro. La Factory remota todavía
+no implementa retiro; esta versión requiere un administrador y su perfil local.

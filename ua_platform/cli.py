@@ -189,7 +189,7 @@ def immutable_oidc_subject(repo, metadata):
     """Bind trust to the actual private GitHub repository, not just its name."""
     owner, name = repo.split("/")
     if (metadata.get("full_name") != repo or metadata.get("private") is not True
-            or metadata.get("owner", {}).get("login") != owner):
+            or metadata.get("owner", {}).get("login") != owner or metadata.get("archived") is True):
         raise SystemExit("Metadatos del repositorio no coinciden.")
     ids = (metadata["owner"].get("id"), metadata.get("id"))
     if any(type(i) is not int or i <= 0 for i in ids):
@@ -260,9 +260,9 @@ def publish_project(root, owner, delivery=False, profile=None, aws_env=None, loc
 
 def _main():
     p=argparse.ArgumentParser(prog="ua",description=__doc__)
-    p.add_argument("--version",action="version",version="ua 0.3.1")
+    p.add_argument("--version",action="version",version="ua 0.3.2")
     sub=p.add_subparsers(dest="cmd",required=True)
-    for cmd in ["create","add","check","serve","publish","demo","list","contexts","deploy"]:
+    for cmd in ["create","add","check","serve","publish","demo","list","contexts","deploy","delete"]:
         s=sub.add_parser(cmd)
         if cmd=="create":
             s.add_argument("name")
@@ -282,6 +282,11 @@ def _main():
             s.add_argument("--deploy",action="store_true")
             s.add_argument("--profile",help="Perfil AWS del administrador (activa bootstrap local de compatibilidad)")
             s.add_argument("--local-bootstrap",action="store_true",help="Solo administrador: bootstrap local en vez de Factory")
+        if cmd=="delete":
+            s.add_argument("--profile",required=True,help="Perfil AWS autorizado para retirar el servicio DES")
+            s.add_argument("--apply",action="store_true",help="Ejecutar el retiro del servicio")
+            s.add_argument("--confirm",help="Nombre exacto del servicio")
+            s.add_argument("--delete-repo",action="store_true",help="Eliminar el repositorio después del retiro; por defecto se archiva")
         if cmd=="deploy":
             s.add_argument("--owner",default="milton-autonoma")
             s.add_argument("--env",choices=["des"],default="des")
@@ -294,6 +299,9 @@ def _main():
         if a.deploy and not local_bootstrap: factory_preflight()
         d=create(Path.cwd(),a.domain,a.name,a.operation,a.source)
         if a.publish or a.deploy: publish_project(d,a.owner,a.deploy,a.profile,aws_env,local_bootstrap,factory_checked=a.deploy and not local_bootstrap)
+    elif a.cmd=="delete":
+        from .lifecycle import delete_service
+        delete_service(a.service.resolve(),a.profile,a.apply,a.confirm,a.delete_repo)
     elif a.cmd=="contexts": show_contexts()
     elif a.cmd=="list":
         for f in Path.cwd().glob("ua-*/ua-service.yaml"):
@@ -334,3 +342,4 @@ def main():
 
 if __name__=="__main__":
     main()
+
