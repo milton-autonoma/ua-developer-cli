@@ -46,3 +46,36 @@ class TestCLI(unittest.TestCase):
         self.assertIn("CD_DES_ENABLED",workflow)
         self.assertIn("ua-des-logistics-suppliers-api",workflow)
         self.cli("create","x","--domain","unknown",ok=False)
+
+    def test_factory_template(self):
+        self.cli("create","invoices","--context","logistics")
+        root=self.root/"ua-logistics-invoices-api"
+        tf=(root/"bootstrap/main.tf").read_text()
+        self.assertIn('repo = "milton-autonoma/ua-logistics-invoices-api"',tf)
+        self.assertIn('repo:${local.repo}:environment:DES',tf)
+        self.assertIn("ua-des-logistics-invoices-api-github-delivery",tf)
+        self.assertIn("bootstrap/des/ua-logistics-invoices-api/terraform.tfstate",tf)
+        self.assertNotIn("RESOURCE_NAME",tf)
+        self.cli("create","forbidden","--context","logistics","--source","rest","--deploy",ok=False)
+        self.assertFalse((self.root/"ua-logistics-forbidden-api").exists())
+
+    def test_factory_order(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from ua_platform import cli
+        import json
+        root=cli.create(self.root,"logistics","orders",None)
+        events=[]
+        def fake_run(*args): events.append(tuple(args))
+        def fake_capture(*args,**kwargs):
+            if args[:3]==("git","branch","--show-current"): return "develop"
+            if args==("git","remote"): return ""
+            if args[:3]==("gh","repo","view"): return json.dumps({"nameWithOwner":"milton-autonoma/ua-logistics-orders-api","isPrivate":True})
+            raise AssertionError(args)
+        with patch.object(cli,"check"),patch.object(cli.shutil,"which",return_value="available"),patch.object(cli,"run",side_effect=fake_run),patch.object(cli,"capture",side_effect=fake_capture),patch.object(cli.subprocess,"run",return_value=SimpleNamespace(returncode=1,stdout="")),patch.object(cli,"configure_delivery",side_effect=lambda *a:events.append(("configure_delivery",))):
+            cli.publish_project(root,"milton-autonoma",True)
+        create_index=next(i for i,x in enumerate(events) if x[:3]==("gh","repo","create"))
+        config_index=events.index(("configure_delivery",))
+        push_index=next(i for i,x in enumerate(events) if x[:2]==("git","push"))
+        self.assertLess(create_index,config_index)
+        self.assertLess(config_index,push_index)

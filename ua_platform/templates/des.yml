@@ -31,6 +31,8 @@ jobs:
           terraform_version: 1.11.4
       - name: Validate IaC
         run: terraform -chdir=infra init -backend=false -input=false && terraform -chdir=infra validate
+      - name: Validate bootstrap
+        run: terraform -chdir=bootstrap init -backend=false -input=false && terraform -chdir=bootstrap validate
       - if: github.ref == 'refs/heads/develop'
         run: docker save piloto -o piloto.tar
       - if: github.ref == 'refs/heads/develop'
@@ -80,7 +82,7 @@ jobs:
           set -euo pipefail
           : "${TF_VAR_execution_role:?}" "${TF_VAR_subnets:?}" "${TF_VAR_security_group:?}" "${BUCKET:?}"
           tf() { terraform -chdir=infra "$@"; }
-          tf init -backend-config="bucket=$BUCKET" -backend-config="key=des/SERVICE/terraform.tfstate" -backend-config=region=us-east-1 -backend-config=use_lockfile=true
+          tf init -backend-config="bucket=$BUCKET" -backend-config="key=des/SERVICE/terraform.tfstate" -backend-config=region=us-east-1 -backend-config=use_lockfile=true -backend-config=encrypt=true
           tf validate
           tf apply -auto-approve -target=aws_ecr_repository.api
           repo=$(tf output -raw repository)

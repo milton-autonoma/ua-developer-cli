@@ -10,6 +10,7 @@ terraform {
 }
 provider "aws" {
   region = "us-east-1"
+  allowed_account_ids = ["312978400530"]
   default_tags {
     tags = { Environment = "des", Context = var.context, Service = "SERVICE", ManagedBy = "terraform" }
   }
@@ -32,6 +33,7 @@ resource "aws_cloudwatch_log_group" "api" {
 }
 resource "aws_ecs_task_definition" "api" {
   family                   = local.name
+  skip_destroy             = true
   requires_compatibilities = ["FARGATE"]
   network_mode             = "awsvpc"
   cpu                      = "256"
