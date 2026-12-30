@@ -65,7 +65,7 @@ resource "aws_iam_role" "factory" {
       Action = "sts:AssumeRoleWithWebIdentity"
       Condition = { StringEquals = {
         "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-        "token.actions.githubusercontent.com:sub" = "repo:milton-autonoma/ua-developer-cli:environment:FACTORY_DES"
+        "token.actions.githubusercontent.com:sub" = "repo:milton-autonoma@324132402/ua-developer-cli@1518414512:environment:FACTORY_DES"
       } }
     }]
   })

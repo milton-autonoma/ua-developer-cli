@@ -48,8 +48,9 @@ jobs:
         run: |
           set -euo pipefail
           : "${GH_TOKEN:?Configure central repository metadata credential}"
-          gh repo view "milton-autonoma/$FACTORY_SERVICE" --json nameWithOwner,isPrivate |
-            jq -e --arg repo "milton-autonoma/$FACTORY_SERVICE" '.isPrivate and .nameWithOwner == $repo'
+          subject=$(gh api "repos/milton-autonoma/$FACTORY_SERVICE" |
+            python -m ua_platform.factory oidc-subject --repo "milton-autonoma/$FACTORY_SERVICE")
+          echo "TF_VAR_oidc_subject=$subject" >> "$GITHUB_ENV"
           [[ "$TF_VAR_service_boundary_arn" == arn:aws:iam::312978400530:policy/* ]]
       - uses: aws-actions/configure-aws-credentials@v4
         with:

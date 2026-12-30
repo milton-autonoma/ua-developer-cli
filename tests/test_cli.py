@@ -52,7 +52,8 @@ class TestCLI(unittest.TestCase):
         root=self.root/"ua-logistics-invoices-api"
         tf=(root/"bootstrap/main.tf").read_text()
         self.assertIn('repo = "milton-autonoma/ua-logistics-invoices-api"',tf)
-        self.assertIn('repo:${local.repo}:environment:DES',tf)
+        self.assertIn('var.oidc_subject',tf)
+        self.assertIn('repo:milton-autonoma@[0-9]+/ua-logistics-invoices-api@[0-9]+:environment:DES',tf)
         self.assertIn("ua-des-logistics-invoices-api-github-delivery",tf)
         self.assertIn("bootstrap/des/ua-logistics-invoices-api/terraform.tfstate",tf)
         self.assertNotIn("RESOURCE_NAME",tf)
@@ -176,3 +177,11 @@ class TestCLI(unittest.TestCase):
                 else:
                     with self.assertRaises(SystemExit): cli.configure_factory(cfg,repo)
                     variables.assert_not_called()
+
+    def test_immutable_oidc_subject(self):
+        from ua_platform.cli import immutable_oidc_subject
+        repo="milton-autonoma/ua-logistics-invoices-api"
+        metadata={"full_name":repo,"private":True,"owner":{"login":"milton-autonoma","id":324132402},"id":1518669787}
+        self.assertEqual(immutable_oidc_subject(repo,metadata),"repo:milton-autonoma@324132402/ua-logistics-invoices-api@1518669787:environment:DES")
+        for invalid in ({**metadata,"private":False},{**metadata,"id":"bad"},{**metadata,"full_name":"other/repo"}):
+            with self.assertRaises(SystemExit): immutable_oidc_subject(repo,invalid)

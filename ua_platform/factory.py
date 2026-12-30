@@ -2,8 +2,9 @@
 import argparse
 import json
 import re
+import sys
 from pathlib import Path
-from .cli import T, CONTEXTS, valid
+from .cli import T, CONTEXTS, valid, immutable_oidc_subject
 
 OWNER="milton-autonoma"
 ADDRESSES={"aws_iam_role.execution","aws_iam_role.github","aws_iam_role_policy.execution","aws_iam_role_policy.github"}
@@ -39,8 +40,10 @@ def main():
     for k in ["context","name","request-id"]: a.add_argument("--"+k,required=True)
     a.add_argument("--output",type=Path,required=True)
     b=sub.add_parser("check-plan"); b.add_argument("path",type=Path)
+    oidc=sub.add_parser("oidc-subject"); oidc.add_argument("--repo",required=True)
     args=p.parse_args()
     if args.cmd=="prepare": print(prepare(args.context,args.name,args.request_id,args.output))
+    elif args.cmd=="oidc-subject": print(immutable_oidc_subject(args.repo,json.load(sys.stdin)))
     else: check_plan(args.path)
 
 if __name__=="__main__": main()

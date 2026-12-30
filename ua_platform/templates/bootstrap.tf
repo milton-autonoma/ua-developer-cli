@@ -25,6 +25,13 @@ variable "service_boundary_arn" {
   type = string
   default = null
 }
+variable "oidc_subject" {
+  type = string
+  validation {
+    condition = can(regex("^repo:OWNER@[0-9]+/SERVICE@[0-9]+:environment:DES$", var.oidc_subject))
+    error_message = "Se requiere el subject inmutable del repositorio DES."
+  }
+}
 variable "service_role_path" {
   type = string
   default = "/"
@@ -78,7 +85,7 @@ resource "aws_iam_role" "github" {
       Action = "sts:AssumeRoleWithWebIdentity"
       Condition = { StringEquals = {
         "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com",
-        "token.actions.githubusercontent.com:sub" = "repo:${local.repo}:environment:DES"
+        "token.actions.githubusercontent.com:sub" = var.oidc_subject
       } }
     }]
   })

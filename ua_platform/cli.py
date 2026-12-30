@@ -185,7 +185,20 @@ def configure_factory(cfg,repo):
     arn="arn:aws:iam::312978400530:role/ua/factory/des/"+prefix
     set_delivery_variables(repo,arn+"-github-delivery",arn+"-execution")
 
+def immutable_oidc_subject(repo, metadata):
+    """Bind trust to the actual private GitHub repository, not just its name."""
+    owner, name = repo.split("/")
+    if (metadata.get("full_name") != repo or metadata.get("private") is not True
+            or metadata.get("owner", {}).get("login") != owner):
+        raise SystemExit("Metadatos del repositorio no coinciden.")
+    ids = (metadata["owner"].get("id"), metadata.get("id"))
+    if any(type(i) is not int or i <= 0 for i in ids):
+        raise SystemExit("GitHub no devolvió identificadores válidos.")
+    return f"repo:{owner}@{ids[0]}/{name}@{ids[1]}:environment:DES"
+
 def configure_delivery(root, cfg, repo, env):
+    metadata=json.loads(capture("gh","api","repos/"+repo))
+    env={**env,"TF_VAR_oidc_subject":immutable_oidc_subject(repo,metadata)}
     tf=["terraform","-chdir="+str(root/"bootstrap")]
     def terraform(*args):
         subprocess.run([*tf,*args],env=env,check=True)
@@ -247,7 +260,7 @@ def publish_project(root, owner, delivery=False, profile=None, aws_env=None, loc
 
 def _main():
     p=argparse.ArgumentParser(prog="ua",description=__doc__)
-    p.add_argument("--version",action="version",version="ua 0.3.0")
+    p.add_argument("--version",action="version",version="ua 0.3.1")
     sub=p.add_subparsers(dest="cmd",required=True)
     for cmd in ["create","add","check","serve","publish","demo","list","contexts","deploy"]:
         s=sub.add_parser(cmd)
