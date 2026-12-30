@@ -72,10 +72,65 @@ class TestCLI(unittest.TestCase):
             if args==("git","remote"): return ""
             if args[:3]==("gh","repo","view"): return json.dumps({"nameWithOwner":"milton-autonoma/ua-logistics-orders-api","isPrivate":True})
             raise AssertionError(args)
-        with patch.object(cli,"check"),patch.object(cli.shutil,"which",return_value="available"),patch.object(cli,"run",side_effect=fake_run),patch.object(cli,"capture",side_effect=fake_capture),patch.object(cli.subprocess,"run",return_value=SimpleNamespace(returncode=1,stdout="")),patch.object(cli,"configure_delivery",side_effect=lambda *a:events.append(("configure_delivery",))):
+        with patch.object(cli,"check"),patch.object(cli,"aws_preflight",return_value={}),patch.object(cli.shutil,"which",return_value="available"),patch.object(cli,"run",side_effect=fake_run),patch.object(cli,"capture",side_effect=fake_capture),patch.object(cli.subprocess,"run",return_value=SimpleNamespace(returncode=1,stdout="")),patch.object(cli,"configure_delivery",side_effect=lambda *a:events.append(("configure_delivery",))):
             cli.publish_project(root,"milton-autonoma",True)
         create_index=next(i for i,x in enumerate(events) if x[:3]==("gh","repo","create"))
         config_index=events.index(("configure_delivery",))
         push_index=next(i for i,x in enumerate(events) if x[:2]==("git","push"))
         self.assertLess(create_index,config_index)
         self.assertLess(config_index,push_index)
+
+    def test_aws_expired_preflight(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from ua_platform import cli
+        with patch.object(cli,"ensure_tools"),patch.object(cli.subprocess,"run",return_value=SimpleNamespace(returncode=254,stderr="ExpiredToken",stdout="")):
+            with self.assertRaisesRegex(SystemExit,"expiradas"):
+                cli.aws_preflight()
+
+    def test_profile_ignores_inherited_credentials(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from ua_platform import cli
+        import json,os
+        results=[{"Account":"312978400530"},{"AccessKeyId":"test-only","SecretAccessKey":"test-only"}]
+        calls=[]
+        def fake_run(command,**kwargs):
+            calls.append((command,kwargs["env"].copy()))
+            return SimpleNamespace(returncode=0,stderr="",stdout=json.dumps(results.pop(0)))
+        with patch.object(cli,"ensure_tools"),patch.dict(os.environ,{"AWS_ACCESS_KEY_ID":"expired","AWS_SECRET_ACCESS_KEY":"expired","AWS_SESSION_TOKEN":"expired"}),patch.object(cli.subprocess,"run",side_effect=fake_run):
+            env=cli.aws_preflight("default")
+        self.assertEqual(calls[0][0][:3],["aws","--profile","default"])
+        self.assertNotIn("AWS_SESSION_TOKEN",calls[0][1])
+        self.assertNotIn("AWS_ACCESS_KEY_ID",calls[0][1])
+        self.assertNotIn("AWS_PROFILE",env)
+        self.assertEqual(env["AWS_ACCESS_KEY_ID"],"test-only")
+
+    def test_preflight_before_creation(self):
+        from unittest.mock import patch
+        from ua_platform import cli
+        with patch("sys.argv",["ua","create","orders","--context","logistics","--deploy"]),patch.object(cli,"aws_preflight",side_effect=SystemExit("AWS inválido")),patch.object(cli,"create") as create:
+            with self.assertRaisesRegex(SystemExit,"AWS inválido"):
+                cli.main()
+            create.assert_not_called()
+
+    def test_resume_created_empty_repo(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from ua_platform import cli
+        import json
+        root=cli.create(self.root,"logistics","invoices",None)
+        (root/".git").mkdir()
+        repo="milton-autonoma/ua-logistics-invoices-api"
+        events=[]
+        def fake_capture(*args,**kwargs):
+            if args==("git","branch","--show-current"): return "develop"
+            if args==("git","remote"): return "origin"
+            if args==("git","remote","get-url","origin"): return "https://github.com/"+repo+".git"
+            if args[:3]==("gh","repo","view"): return json.dumps({"nameWithOwner":repo,"isPrivate":True})
+            raise AssertionError(args)
+        with patch.object(cli,"check"),patch.object(cli,"ensure_tools"),patch.object(cli,"aws_preflight",return_value={}),patch.object(cli,"run",side_effect=lambda *args:events.append(args)),patch.object(cli,"capture",side_effect=fake_capture),patch.object(cli.subprocess,"run",return_value=SimpleNamespace(returncode=0,stdout=repo)),patch.object(cli,"configure_delivery",side_effect=lambda *a:events.append(("configure_delivery",))):
+            cli.publish_project(root,"milton-autonoma",True,"default")
+        self.assertNotIn(("gh","repo","create",repo,"--private"),events)
+        self.assertIn(("git","push","-u","origin","develop"),events)
+        self.assertLess(events.index(("configure_delivery",)),events.index(("git","push","-u","origin","develop")))

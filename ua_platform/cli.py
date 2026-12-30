@@ -104,17 +104,45 @@ def check(root,serve=False):
 def capture(*args, **kwargs):
     return subprocess.check_output(args,text=True,**kwargs).strip()
 
-def configure_delivery(root, cfg, repo):
-    # Export into the Terraform child environment only, never to GitHub or disk.
-    identity=json.loads(capture("aws","sts","get-caller-identity"))
+def ensure_tools(delivery):
+    for tool in (["git","gh","aws","terraform"] if delivery else ["git","gh"]):
+        if not shutil.which(tool):
+            raise SystemExit(f"Instale {tool} para continuar.")
+
+def aws_preflight(profile=None):
+    ensure_tools(True)
+    # Explicit profile ignores expired credentials inherited from the terminal.
+    source_env=os.environ.copy()
+    if profile:
+        for key in ("AWS_ACCESS_KEY_ID","AWS_SECRET_ACCESS_KEY","AWS_SESSION_TOKEN","AWS_SECURITY_TOKEN","AWS_CREDENTIAL_EXPIRATION","AWS_DEFAULT_PROFILE"):
+            source_env.pop(key,None)
+        source_env["AWS_PROFILE"]=profile
+    command=["aws"]+(["--profile",profile] if profile else [])
+    def aws_json(*args,env=source_env):
+        result=subprocess.run([*command,*args],env=env,capture_output=True,text=True)
+        if result.returncode:
+            if "ExpiredToken" in result.stderr or "ExpiredTokenException" in result.stderr:
+                raise SystemExit("Credenciales AWS expiradas. Renueve la sesión o use --profile default. No se crearán recursos nuevos.")
+            raise SystemExit("AWS no pudo autenticar la sesión o exportar sus credenciales. Verifique aws sts get-caller-identity y el perfil elegido.")
+        try: return json.loads(result.stdout)
+        except (ValueError,TypeError): raise SystemExit("Respuesta AWS inválida durante preflight.")
+    identity=aws_json("sts","get-caller-identity")
     if identity.get("Account")!="312978400530":
         raise SystemExit("La cuenta AWS no corresponde a DES UA.")
-    creds=json.loads(capture("aws","configure","export-credentials","--format","process"))
-    env=os.environ.copy()
+    creds=aws_json("configure","export-credentials","--format","process")
+    if not creds.get("AccessKeyId") or not creds.get("SecretAccessKey"):
+        raise SystemExit("AWS no devolvió credenciales utilizables.")
+    # Only Terraform child processes receive the exported credentials.
+    env=source_env.copy()
     env.update(AWS_ACCESS_KEY_ID=creds["AccessKeyId"],AWS_SECRET_ACCESS_KEY=creds["SecretAccessKey"],AWS_REGION="us-east-1",AWS_DEFAULT_REGION="us-east-1")
+    for key in ("AWS_PROFILE","AWS_DEFAULT_PROFILE","AWS_SECURITY_TOKEN","AWS_CREDENTIAL_EXPIRATION"):
+        env.pop(key,None)
     if creds.get("SessionToken"): env["AWS_SESSION_TOKEN"]=creds["SessionToken"]
     else: env.pop("AWS_SESSION_TOKEN",None)
-    del creds
+    print("AWS DES: autenticación validada.")
+    return env
+
+def configure_delivery(root, cfg, repo, env):
     tf=["terraform","-chdir="+str(root/"bootstrap")]
     def terraform(*args):
         subprocess.run([*tf,*args],env=env,check=True)
@@ -137,14 +165,14 @@ def configure_delivery(root, cfg, repo):
         subprocess.run(["gh","variable","set",key,"--repo",repo],input=value,text=True,check=True)
     subprocess.run(["gh","variable","set","CD_DES_ENABLED","--repo",repo,"--body","true"],check=True)
 
-def publish_project(root, owner, delivery=False):
+def publish_project(root, owner, delivery=False, profile=None, aws_env=None):
     root=root.resolve()
     cfg=json.loads((root/"ua-service.yaml").read_text())
     repo=valid(owner)+"/"+cfg["service"]
     if delivery and (owner!="milton-autonoma" or cfg.get("source")!="synthetic" or not (root/"bootstrap/main.tf").is_file()):
         raise SystemExit("Entrega automática limitada a proyectos sintéticos nuevos de milton-autonoma.")
-    for tool in (["git","gh","aws","terraform"] if delivery else ["git","gh"]):
-        if not shutil.which(tool): raise SystemExit(f"Instale {tool} para continuar.")
+    ensure_tools(delivery)
+    if delivery and aws_env is None: aws_env=aws_preflight(profile)
     check(root)
     run("gh","auth","status")
     if not (root/".git").exists():
@@ -171,13 +199,13 @@ def publish_project(root, owner, delivery=False):
     elif capture("git","remote","get-url","origin")!=url:
         raise SystemExit("Origen inesperado.")
     if delivery:
-        configure_delivery(root,cfg,repo)
+        configure_delivery(root,cfg,repo,aws_env)
     run("git","push","-u","origin","develop")
     print("Pipeline:", "https://github.com/"+repo+"/actions")
 
-def main():
+def _main():
     p=argparse.ArgumentParser(prog="ua",description=__doc__)
-    p.add_argument("--version",action="version",version="ua 0.2.3")
+    p.add_argument("--version",action="version",version="ua 0.2.4")
     sub=p.add_subparsers(dest="cmd",required=True)
     for cmd in ["create","add","check","serve","publish","demo","list","contexts","deploy"]:
         s=sub.add_parser(cmd)
@@ -187,6 +215,7 @@ def main():
             s.add_argument("--operation")
             s.add_argument("--source",choices=["synthetic","rest"],default="synthetic")
             s.add_argument("--owner",default="milton-autonoma")
+            s.add_argument("--profile",help="Perfil AWS para el bootstrap DES")
             s.add_argument("--publish",action="store_true")
             s.add_argument("--deploy",action="store_true",help="Aprovisionar roles y habilitar CD DES; genera costos ECS")
         elif cmd not in ["demo","list","contexts"]:
@@ -195,6 +224,7 @@ def main():
         if cmd=="publish":
             s.add_argument("--owner",required=True)
             s.add_argument("--deploy",action="store_true")
+            s.add_argument("--profile",help="Perfil AWS para el bootstrap DES")
         if cmd=="deploy":
             s.add_argument("--owner",default="milton-autonoma")
             s.add_argument("--env",choices=["des"],default="des")
@@ -202,8 +232,9 @@ def main():
     if a.cmd=="create":
         if a.deploy and (a.owner!="milton-autonoma" or a.source!="synthetic"):
             p.error("--deploy solo permite servicios sintéticos en milton-autonoma")
+        aws_env=aws_preflight(a.profile) if a.deploy else None
         d=create(Path.cwd(),a.domain,a.name,a.operation,a.source)
-        if a.publish or a.deploy: publish_project(d,a.owner,a.deploy)
+        if a.publish or a.deploy: publish_project(d,a.owner,a.deploy,a.profile,aws_env)
     elif a.cmd=="contexts": show_contexts()
     elif a.cmd=="list":
         for f in Path.cwd().glob("ua-*/ua-service.yaml"):
@@ -230,9 +261,17 @@ def main():
             run("gh","workflow","run","des.yml","--repo",repo,"--ref","develop")
             print("Entrega solicitada:", "https://github.com/"+repo+"/actions")
         elif a.cmd=="publish":
-            publish_project(d,a.owner,a.deploy)
+            publish_project(d,a.owner,a.deploy,a.profile)
         else: check(d,a.cmd=="serve")
 
+def main():
+    try:
+        _main()
+    except subprocess.CalledProcessError as exc:
+        program=Path(str(exc.cmd[0])).name if isinstance(exc.cmd,(list,tuple)) and exc.cmd else "comando"
+        raise SystemExit(f"Falló {program} (código {exc.returncode}). Si el repositorio ya fue creado por UA, reanude con ua publish <servicio> --owner milton-autonoma --deploy --profile <perfil>.")
+    except KeyboardInterrupt:
+        raise SystemExit(130)
+
 if __name__=="__main__":
-    try: main()
-    except KeyboardInterrupt: pass
+    main()

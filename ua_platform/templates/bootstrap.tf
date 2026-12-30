@@ -95,4 +95,3 @@ resource "aws_iam_role_policy" "github" {
 }
 output "des_role" { value = aws_iam_role.github.arn }
 output "execution_role" { value = aws_iam_role.execution.arn }
-
