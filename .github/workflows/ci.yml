@@ -22,6 +22,16 @@ jobs:
       - run: python -m unittest discover -s tests -v
         env:
           UA_USE_CURRENT: '1'
+      - name: Certify Python-only client without external executables
+        run: |
+          python - <<'PYTHON'
+          import os, sys, subprocess, tempfile
+          env={**os.environ,"PATH":"","UA_USE_CURRENT":"1"}
+          subprocess.run([sys.executable,"-m","unittest","discover","-s","tests","-p","test_remote.py","-v"],env=env,check=True)
+          with tempfile.TemporaryDirectory() as cwd:
+              subprocess.run([sys.executable,"-m","ua_platform.cli","create","no-tools","--context","logistics"],cwd=cwd,env=env,check=True)
+              subprocess.run([sys.executable,"-m","ua_platform.cli","check","ua-logistics-no-tools-api"],cwd=cwd,env=env,check=True)
+          PYTHON
       - name: Generate sample API
         run: |
           ua create students --domain academic
@@ -59,3 +69,4 @@ jobs:
           name: ua-cli-wheel
           path: dist/*.whl
           retention-days: 7
+

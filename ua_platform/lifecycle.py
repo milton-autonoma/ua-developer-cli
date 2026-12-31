@@ -235,26 +235,9 @@ class Retirement:
         print("Retiro DES verificado. Repositorio "+("eliminado" if delete_repo else "archivado")+".",flush=True)
 
 
-def request_retirement(cfg, apply, delete_repo):
-    service,_ = service_identity(cfg)
-    workflow="factory-retire-des.yml"
-    cli.factory_ready(workflow,"FACTORY_RETIRE_DES_READY")
-    request_id=uuid.uuid4().hex
-    cli.run("gh","workflow","run",workflow,"--repo",cli.FACTORY_REPO,"--ref","develop",
-            "-f","context="+cfg["domain"],"-f","name="+cfg["name"],
-            "-f","request_id="+request_id,"-f","apply="+str(apply).lower(),
-            "-f","delete_repo="+str(delete_repo).lower())
-    print("Solicitud de retiro:",request_id,flush=True)
-    for _ in range(30):
-        rows=json.loads(cli.capture("gh","run","list","--repo",cli.FACTORY_REPO,"--workflow",workflow,
-                      "--branch","develop","--event","workflow_dispatch","--limit","50","--json","displayTitle,databaseId"))
-        found=[str(r["databaseId"]) for r in rows if r["displayTitle"]=="UA Factory Retire DES "+request_id]
-        if len(found)==1:
-            print("Pipeline: https://github.com/"+cli.FACTORY_REPO+"/actions/runs/"+found[0],flush=True)
-            print("El retiro requiere autorización de la plataforma. Consulte Actions para ver el resultado.")
-            return
-        time.sleep(2)
-    print("Solicitud enviada. Consulte Actions con el identificador antes de reintentar.")
+def request_retirement(cfg,apply,delete_repo):
+    from .remote import retire
+    retire(cfg,apply,delete_repo)
 
 def delete_service(root: Path, profile=None, apply=False, confirm=None, delete_repo=False):
     cfg = json.loads((root/"ua-service.yaml").read_text(encoding="utf8"))

@@ -1,0 +1,143 @@
+name: UA Factory Create DES
+run-name: UA Factory Create DES ${{ inputs.request_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      context:
+        required: true
+        type: string
+      name:
+        required: true
+        type: string
+      operation:
+        required: true
+        type: string
+      source:
+        required: true
+        type: choice
+        options: [synthetic, rest]
+      deploy:
+        required: true
+        type: boolean
+        default: false
+      client_version:
+        required: true
+        type: string
+      request_id:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  create:
+    if: github.ref == 'refs/heads/develop' && github.event.repository.private && vars.FACTORY_CREATE_DES_READY == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: FACTORY_DES
+    concurrency:
+      group: factory-des-${{ inputs.context }}-${{ inputs.name }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      CONTEXT: ${{ inputs.context }}
+      SERVICE_NAME: ${{ inputs.name }}
+      OPERATION: ${{ inputs.operation }}
+      SOURCE: ${{ inputs.source }}
+      DEPLOY: ${{ inputs.deploy }}
+      CLIENT_VERSION: ${{ inputs.client_version }}
+      REQUEST_ID: ${{ inputs.request_id }}
+      REQUESTER: ${{ github.actor }}
+      TF_VAR_service_role_path: /ua/factory/des/
+      TF_VAR_service_boundary_arn: ${{ vars.FACTORY_SERVICE_BOUNDARY_ARN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate request and generate certified scaffold
+        env:
+          FACTORY_READY: ${{ vars.FACTORY_DES_READY }}
+        run: |
+          set -euo pipefail
+          [[ "$REQUEST_ID" =~ ^[0-9a-f]{32}$ ]]
+          [[ "$CLIENT_VERSION" == "0.3.4" ]]
+          if [[ "$DEPLOY" == true ]]; then
+            [[ "$SOURCE" == synthetic && "$FACTORY_READY" == true ]]
+            [[ "$TF_VAR_service_boundary_arn" == arn:aws:iam::312978400530:policy/* ]]
+          fi
+          python -m pip install .
+          cd "$RUNNER_TEMP"
+          ua create "$SERVICE_NAME" --context "$CONTEXT" --operation "$OPERATION" --source "$SOURCE"
+          service="ua-$CONTEXT-$SERVICE_NAME-api"
+          ua check "$service"
+          echo "FACTORY_SERVICE=$service" >> "$GITHUB_ENV"
+      - name: Create or resume empty managed private repository
+        env:
+          GH_TOKEN: ${{ secrets.FACTORY_CREATE_TOKEN }}
+        run: |
+          set -euo pipefail
+          : "${GH_TOKEN:?Central GitHub creation credential required}"
+          repo="milton-autonoma/$FACTORY_SERVICE"
+          marker="UA Factory managed: $FACTORY_SERVICE"
+          if ! gh api "repos/$repo" > "$RUNNER_TEMP/repo.json"; then
+            gh repo create "$repo" --private --description "$marker"
+            gh api "repos/$repo" > "$RUNNER_TEMP/repo.json"
+          fi
+          jq -e --arg repo "$repo" --arg marker "$marker" '.private and (.archived|not) and .full_name == $repo and .description == $marker' "$RUNNER_TEMP/repo.json"
+          gh api "repos/$repo/branches?per_page=1" | jq -e 'length == 0'
+          subject=$(python -m ua_platform.factory oidc-subject --repo "$repo" < "$RUNNER_TEMP/repo.json")
+          echo "TF_VAR_oidc_subject=$subject" >> "$GITHUB_ENV"
+          gh variable set CD_DES_ENABLED --repo "$repo" --body false
+      - uses: aws-actions/configure-aws-credentials@v4
+        if: inputs.deploy
+        with:
+          role-to-assume: ${{ vars.FACTORY_DES_ROLE }}
+          aws-region: us-east-1
+          allowed-account-ids: '312978400530'
+      - uses: hashicorp/setup-terraform@v3
+        if: inputs.deploy
+        with:
+          terraform_version: 1.11.4
+          terraform_wrapper: false
+      - name: Provision bounded IAM and set CD contract
+        if: inputs.deploy
+        env:
+          GH_TOKEN: ${{ secrets.FACTORY_CREATE_TOKEN }}
+        run: |
+          set -euo pipefail
+          repo="milton-autonoma/$FACTORY_SERVICE"
+          tf() { terraform -chdir="$RUNNER_TEMP/$FACTORY_SERVICE/bootstrap" "$@"; }
+          tf init -input=false
+          tf plan -input=false -out=bootstrap.plan
+          tf show -json bootstrap.plan > "$RUNNER_TEMP/bootstrap-plan.json"
+          python -m ua_platform.factory check-plan "$RUNNER_TEMP/bootstrap-plan.json"
+          tf apply -input=false bootstrap.plan
+          gh variable set DES_ROLE --repo "$repo" --body "$(tf output -raw des_role)"
+          gh variable set EXECUTION_ROLE --repo "$repo" --body "$(tf output -raw execution_role)"
+          gh variable set SUBNETS_JSON --repo "$repo" --body '["subnet-07a1505506dd4134c","subnet-0806ac943efe894d5"]'
+          gh variable set SECURITY_GROUP --repo "$repo" --body 'sg-09caa3ebd290caf3e'
+          gh variable set STATE_BUCKET --repo "$repo" --body 'ua-api-iac-tfstate-312978400530-us-east-1'
+          gh variable set CD_DES_ENABLED --repo "$repo" --body true
+      - name: Publish certified sources and grant requester access
+        env:
+          GH_TOKEN: ${{ secrets.FACTORY_CREATE_TOKEN }}
+        run: |
+          set -euo pipefail
+          repo="milton-autonoma/$FACTORY_SERVICE"
+          cd "$RUNNER_TEMP/$FACTORY_SERVICE"
+          git init -b develop
+          git config user.name "UA Platform Factory"
+          git config user.email "factory@autonoma.pe"
+          git add -- main.py op_*.py requirements.txt check.py Dockerfile .gitignore .dockerignore ua-service.yaml infra/main.tf bootstrap/main.tf bootstrap/.gitignore .github/workflows/des.yml
+          git commit -m "feat: certified UA DES service"
+          gh auth setup-git
+          git remote add origin "https://github.com/$repo.git"
+          git push -u origin develop
+          gh repo edit "$repo" --default-branch develop
+          if [[ "$REQUESTER" != milton-autonoma ]]; then
+            gh api -X PUT "repos/$repo/collaborators/$REQUESTER" -f permission=push >/dev/null
+          fi
+          echo "### Service: https://github.com/$repo" >> "$GITHUB_STEP_SUMMARY"
+          echo "Pipeline: https://github.com/$repo/actions" >> "$GITHUB_STEP_SUMMARY"

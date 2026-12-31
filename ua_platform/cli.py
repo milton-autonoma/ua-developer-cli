@@ -274,7 +274,7 @@ def publish_project(root, owner, delivery=False, profile=None, aws_env=None, loc
 
 def _main():
     p=argparse.ArgumentParser(prog="ua",description=__doc__)
-    p.add_argument("--version",action="version",version="ua 0.3.3")
+    p.add_argument("--version",action="version",version="ua 0.3.4")
     sub=p.add_subparsers(dest="cmd",required=True)
     for cmd in ["create","add","check","serve","publish","demo","list","contexts","deploy","delete","doctor"]:
         s=sub.add_parser(cmd)
@@ -292,7 +292,7 @@ def _main():
             s.add_argument("service",type=Path)
         if cmd=="add": s.add_argument("operation")
         if cmd=="publish":
-            s.add_argument("--owner",required=True)
+            s.add_argument("--owner",default="milton-autonoma")
             s.add_argument("--deploy",action="store_true")
             s.add_argument("--profile",help="Perfil AWS del administrador (activa bootstrap local de compatibilidad)")
             s.add_argument("--local-bootstrap",action="store_true",help="Solo administrador: bootstrap local en vez de Factory")
@@ -310,10 +310,18 @@ def _main():
             p.error("--deploy solo permite servicios sintéticos en milton-autonoma")
         local_bootstrap=a.local_bootstrap or a.profile is not None
         aws_env=aws_preflight(a.profile) if a.deploy and local_bootstrap else None
-        if a.deploy and not local_bootstrap: factory_preflight()
+        if (a.publish or a.deploy) and not local_bootstrap:
+            from . import remote
+            client=remote.preflight_create()
         d=create(Path.cwd(),a.domain,a.name,a.operation,a.source)
-        if a.publish or a.deploy: publish_project(d,a.owner,a.deploy,a.profile,aws_env,local_bootstrap,factory_checked=a.deploy and not local_bootstrap)
-    elif a.cmd=="doctor": doctor()
+        if a.publish or a.deploy:
+            if local_bootstrap:
+                publish_project(d,a.owner,a.deploy,a.profile,aws_env,local_bootstrap)
+            else:
+                remote.publish(d,a.owner,a.deploy,client)
+    elif a.cmd=="doctor":
+        from . import remote
+        remote.doctor()
     elif a.cmd=="delete":
         from .lifecycle import delete_service
         delete_service(a.service.resolve(),a.profile,a.apply,a.confirm,a.delete_repo)
@@ -339,11 +347,14 @@ def _main():
         elif a.cmd=="deploy":
             if cfg.get("source") != "synthetic":
                 raise SystemExit("CD del piloto disponible solo para servicios sintéticos.")
-            repo=valid(a.owner)+"/"+cfg["service"]
-            run("gh","workflow","run","des.yml","--repo",repo,"--ref","develop")
-            print("Entrega solicitada:", "https://github.com/"+repo+"/actions")
+            from . import remote
+            remote.deploy(cfg,a.owner)
         elif a.cmd=="publish":
-            publish_project(d,a.owner,a.deploy,a.profile,local_bootstrap=a.local_bootstrap)
+            if a.local_bootstrap or a.profile:
+                publish_project(d,a.owner,a.deploy,a.profile,local_bootstrap=True)
+            else:
+                from . import remote
+                remote.publish(d,a.owner,a.deploy)
         else: check(d,a.cmd=="serve")
 
 def main():

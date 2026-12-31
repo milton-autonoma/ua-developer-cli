@@ -1,5 +1,21 @@
 # UA Developer CLI
-Python 3.10+. Desde el repositorio ejecute `python -m pip install .`. En una carpeta vacía use `ua demo` con el identificador demo-001. Datos sintéticos exclusivamente.
+**0.3.4 — Estación Python-only.** Instale Python 3.12 y el wheel UA descargado de CI (no clone con Git).
+```powershell
+py -3.12 -m pip install .\ua_platform_cli-0.3.4-py3-none-any.whl
+ua doctor
+ua create invoices --context logistics --deploy
+```
+El único requisito local es Python/pip; Git, gh, AWS CLI, Docker y Terraform quedan en los runners.
+La autenticación GitHub usa REST y Device Flow si la institución configura `UA_GITHUB_CLIENT_ID`
+(GitHub App con Device Flow habilitado); alternativamente acepte el token de usuario autorizado en el
+prompt oculto o una variable de entorno de sesión `UA_GITHUB_TOKEN`. No se almacena el token en disco.
+La Factory crea el repo privado bajo su identidad central; el actor autorizado recibe invitación de
+colaborador. No se comparte el token central. El cliente envía únicamente el contrato certificado de
+una operación, no código local arbitrario: si el proyecto fue modificado, el CLI rechaza la publicación
+para no perder cambios. Aún se debe activar Factory una vez; no hay despliegue real certificado.
+`ua deploy` requiere acceso GitHub al repo; una invitación pendiente debe ser aceptada.
+Las secciones anteriores a 0.3.4 describen el flujo histórico y la alternativa administrativa.
+En una carpeta vacía use `ua demo` con demo-001; datos sintéticos exclusivamente.
 
 Para crear un proyecto ejecute en orden
 - `ua create students --domain academic`
@@ -67,8 +83,8 @@ La Factory de retiro debe habilitarse una sola vez; no se activa al instalar el 
 
 ### Estación del desarrollador sin nube
 
-Instalar Python 3.12, Git y GitHub CLI, autenticar con la identidad GitHub institucional,
-instalar el CLI y ejecutar `ua doctor`. No instalar AWS CLI ni Terraform. La Factory central
+Instalar únicamente Python 3.12, el wheel y autenticar con la identidad GitHub institucional.
+Ejecutar `ua doctor`. No instalar Git, GitHub CLI, AWS CLI ni Terraform. La Factory central
 debe ser privada, estar protegida y tener habilitados los workflows en la rama por defecto;
 `ua doctor` comprueba disponibilidad antes de crear o retirar. Un administrador habilita los
 roles y los entornos de Factory una sola vez. El runner usa OIDC, no access keys persistentes.

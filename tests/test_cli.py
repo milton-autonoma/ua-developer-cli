@@ -139,7 +139,7 @@ class TestCLI(unittest.TestCase):
     def test_remote_preflight_before_creation(self):
         from unittest.mock import patch
         from ua_platform import cli
-        with patch("sys.argv",["ua","create","orders","--context","logistics","--deploy"]),patch.object(cli,"factory_preflight",side_effect=SystemExit("Factory no disponible")),patch.object(cli,"aws_preflight") as aws,patch.object(cli,"create") as create:
+        with patch("sys.argv",["ua","create","orders","--context","logistics","--deploy"]),patch("ua_platform.remote.preflight_create",side_effect=SystemExit("Factory no disponible")),patch.object(cli,"aws_preflight") as aws,patch.object(cli,"create") as create:
             with self.assertRaisesRegex(SystemExit,"Factory no disponible"):
                 cli.main()
             aws.assert_not_called()
@@ -185,3 +185,4 @@ class TestCLI(unittest.TestCase):
         self.assertEqual(immutable_oidc_subject(repo,metadata),"repo:milton-autonoma@324132402/ua-logistics-invoices-api@1518669787:environment:DES")
         for invalid in ({**metadata,"private":False},{**metadata,"id":"bad"},{**metadata,"full_name":"other/repo"}):
             with self.assertRaises(SystemExit): immutable_oidc_subject(repo,invalid)
+

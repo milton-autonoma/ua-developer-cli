@@ -15,3 +15,21 @@ Protect FACTORY_RETIRE_DES with required reviewers (prevent self-review), develo
 
 The private-repository and protected-branch requirements also apply to FACTORY_DES. Developers use only Git, Python, gh; only the central runner uses AWS and Terraform.
 
+
+
+## Python-only client (0.3.4)
+
+Review and register factory-create-des.yml on the default branch. Protect FACTORY_DES and the
+develop branch; central GitHub creation requires a dedicated, admin-controlled token/app
+(FACTORY_CREATE_TOKEN) with repo creation, workflow/content writes, variable configuration and
+collaborator invitation permissions in the configured owner. It must not be exposed to developer
+workstations. In the personal-account MVP the token must be authorized to create repositories under
+milton-autonoma; the institutional target is an organization and GitHub App.
+Set FACTORY_CREATE_DES_READY=true only after central credentials, protected environments, IAM role
+and a private repository are verified. FACTORY_DES_READY must also be true for deployment.
+Configure a GitHub App for the developer device flow (user token, Actions write and necessary read
+permissions to the private central Factory; no AWS or central repo administration privileges).
+Users must be authorized to dispatch the workflow. The user access token is not the creation token.
+The runner grants the requesting actor write access only to the newly created service repository.
+This workflow refuses nonempty repositories, even when marked managed, and does not overwrite code.
+A failed request after the initial push requires administrator inspection; no silent force push.
